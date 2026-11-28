@@ -1,7 +1,6 @@
 mod app;
 mod config;
 mod db;
-mod fonts;
 mod paths;
 mod tray;
 mod version;

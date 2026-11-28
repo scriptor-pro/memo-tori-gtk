@@ -148,7 +148,7 @@ fn attach_tag_autocomplete(entry: &Entry, conn: Rc<RefCell<Connection>>) {
 
 fn random_hint(hints: &[String]) -> String {
     if hints.is_empty() {
-        return "L'idee que je viens d'avoir :".to_string();
+        return "L'idée que je viens d'avoir\u{202f}:".to_string();
     }
 
     if hints.len() == 1 {
@@ -161,6 +161,18 @@ fn random_hint(hints: &[String]) -> String {
         .unwrap_or(0);
 
     hints[seed % hints.len()].clone()
+}
+
+const TEXT_PADDING_H: i32 = 12;
+const TEXT_PADDING_V: i32 = 10;
+
+/// Inner padding so text doesn't start flush against the edge of the field.
+/// GTK4 text views ignore CSS padding on the text area, so margins are set here.
+fn apply_text_padding(view: &TextView) {
+    view.set_left_margin(TEXT_PADDING_H);
+    view.set_right_margin(TEXT_PADDING_H);
+    view.set_top_margin(TEXT_PADDING_V);
+    view.set_bottom_margin(TEXT_PADDING_V);
 }
 
 fn icon_label_button(icon_name: &str, label_text: &str) -> Button {
@@ -182,13 +194,49 @@ window {
   background: linear-gradient(180deg, #f4f0e6 0%, #ece7dc 100%);
 }
 
-* {
-  font-family: \"Nebula Sans\", \"Inter\", \"Noto Sans\", \"DejaVu Sans\", sans-serif;
-}
-
 headerbar {
   background: #1f3a45;
   color: #f8fafc;
+}
+
+/* Window controls (minimize / maximize / close) and the quit button:
+   light icons on the dark header bar (11.5:1, WCAG 1.4.11). */
+headerbar windowcontrols button,
+headerbar windowcontrols button:backdrop,
+headerbar button.quit-button,
+headerbar button.quit-button:backdrop {
+  background-color: transparent;
+  background-image: none;
+  color: #f8fafc;
+  -gtk-icon-shadow: none;
+  opacity: 1;
+}
+
+headerbar windowcontrols button image,
+headerbar button.quit-button image {
+  color: #f8fafc;
+  -gtk-icon-style: symbolic;
+  opacity: 1;
+}
+
+headerbar button.quit-button {
+  border: 1px solid alpha(#f8fafc, 0.6);
+}
+
+headerbar windowcontrols button:hover,
+headerbar button.quit-button:hover {
+  background-color: alpha(#f8fafc, 0.18);
+}
+
+headerbar windowcontrols button.close:hover {
+  background-color: #b3261e;
+}
+
+headerbar windowcontrols button:focus-visible,
+headerbar button.quit-button:focus-visible,
+headerbar stackswitcher.memo-switcher button:focus-visible {
+  outline: 3px solid #f8fafc;
+  outline-offset: 1px;
 }
 
 headerbar stackswitcher.memo-switcher button,
@@ -202,7 +250,7 @@ headerbar stackswitcher.memo-switcher button:backdrop {
 headerbar stackswitcher.memo-switcher button label {
   color: #dfe9ec;
   opacity: 1;
-  font-weight: 700;
+  font-weight: 400;
 }
 
 headerbar stackswitcher.memo-switcher button:hover {
@@ -240,8 +288,15 @@ headerbar stackswitcher.memo-switcher button:checked label {
   color: #172127;
 }
 
-.note-editor {
-  font-family: \"JetBrains Mono\", \"Fira Code\", \"DejaVu Sans Mono\", monospace;
+/* Notes are prose: they use the system reading font (proportional).
+   Line height 1.5 per WCAG 1.4.12. */
+textview.note-editor {
+  line-height: 1.5;
+}
+
+/* Optional fixed-width notes (config: notes_monospace = true). */
+textview.note-editor.monospace {
+  font-family: \"Luciole Mono\", \"B612 Mono\", \"Atkinson Hyperlegible Mono\", monospace;
 }
 
 .section-title {
@@ -251,25 +306,31 @@ headerbar stackswitcher.memo-switcher button:checked label {
 
 .status-label {
   color: #172127;
-  font-weight: 600;
+}
+
+/* Note titles in the list: regular weight; only the selected one is bold. */
+.note-row-title {
+  color: #172127;
+}
+
+.library-panel list row:selected .note-row-title {
+  font-weight: 700;
 }
 
 .field-label {
   color: #1f3a45;
   font-weight: 600;
-  font-size: 0.85rem;
+  font-size: 0.9em;
   margin-bottom: 2px;
 }
 
 .placeholder-hint {
   color: #496067;
-  font-style: italic;
 }
 
 .shortcuts-hint {
   color: #496067;
-  font-size: 0.8rem;
-  font-style: italic;
+  font-size: 0.9em;
 }
 
 .tag-chip {
@@ -286,6 +347,29 @@ headerbar stackswitcher.memo-switcher button:checked label {
   background: #ffffff;
   color: #172127;
   border-radius: 8px;
+}
+
+/* Input boundaries need 3:1 against their surroundings (WCAG 1.4.11). */
+.capture-panel entry,
+.library-panel entry {
+  border: 1px solid #6b7f86;
+}
+
+/* Placeholder text: 6.7:1 on white instead of the theme's faded grey. */
+entry text placeholder {
+  color: #496067;
+  opacity: 1;
+}
+
+/* Selected note: 6.9:1 with white text (the theme accent gave 3.8:1). */
+.library-panel list row:selected,
+.library-panel list row:selected:backdrop {
+  background-color: #1f5f8a;
+}
+
+.library-panel list row:selected label,
+.library-panel list row:selected .note-row-title {
+  color: #ffffff;
 }
 
 button:focus-visible,
@@ -306,13 +390,34 @@ list:focus-visible {
 }
 ";
 
+/// Size of the desktop's UI font (gtk-font-name), in points.
+fn system_font_size_pt() -> Option<f64> {
+    let name = gtk::Settings::default()?.gtk_font_name()?;
+    let desc = gtk::pango::FontDescription::from_string(&name);
+    let size = desc.size();
+    if size <= 0 {
+        return None;
+    }
+    let size = size as f64 / gtk::pango::SCALE as f64;
+    // Absolute sizes are in device pixels; convert to points at 96 DPI.
+    Some(if desc.is_size_absolute() { size * 0.75 } else { size })
+}
+
 fn install_css(text_scale: f32) {
     let provider = gtk::CssProvider::new();
     provider.load_from_data(BASE_CSS);
 
+    // Text inherits the desktop font and size; `text_scale` is a multiplier
+    // on top of it rather than a fixed pixel size.
+    let scale = text_scale.clamp(0.5, 3.0) as f64;
+    let scale_css = match system_font_size_pt() {
+        Some(pt) if (scale - 1.0).abs() > f64::EPSILON => {
+            format!("window {{ font-size: {:.1}pt; }}", pt * scale)
+        }
+        _ => String::new(),
+    };
     let scale_provider = gtk::CssProvider::new();
-    let base_font_size = (13.0 * text_scale.clamp(0.5, 3.0)).round() as i32;
-    scale_provider.load_from_data(&format!("* {{ font-size: {base_font_size}px; }}"));
+    scale_provider.load_from_data(&scale_css);
 
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
@@ -330,11 +435,12 @@ fn install_css(text_scale: f32) {
 
 pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
     let capture_hints = if config.capture_hints.is_empty() {
-        vec!["L'idee que je viens d'avoir :".to_string()]
+        vec!["L'idée que je viens d'avoir\u{202f}:".to_string()]
     } else {
         config.capture_hints.clone()
     };
     let text_scale = config.text_scale;
+    let notes_monospace = config.notes_monospace;
 
     let app = Application::builder()
         .application_id("io.github.memo_tori.gtk")
@@ -403,7 +509,6 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
         }
 
         gtk::Window::set_default_icon_name("memo-tori");
-        crate::fonts::ensure_installed();
         install_css(text_scale);
 
         let window = ApplicationWindow::builder()
@@ -436,7 +541,8 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
         stack_switcher.add_css_class("memo-switcher");
 
         let quit_btn = Button::from_icon_name("application-exit-symbolic");
-        quit_btn.set_tooltip_text(Some("Quitter l'application"));
+        quit_btn.add_css_class("quit-button");
+        quit_btn.set_tooltip_text(Some("Quitter l'application (Ctrl+Q)"));
         quit_btn.update_property(&[gtk::accessible::Property::Label("Quitter l'application")]);
 
         let header_bar = gtk::HeaderBar::new();
@@ -486,10 +592,14 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
         let text_view = TextView::new();
         text_view.add_css_class("note-editor");
         text_view.set_wrap_mode(WrapMode::WordChar);
+        apply_text_padding(&text_view);
+        if notes_monospace {
+            text_view.add_css_class("monospace");
+        }
         text_view.set_vexpand(false);
         text_view.grab_focus();
         text_view.set_tooltip_text(Some(
-            "Saisir une idee. Enter pour sauvegarder, Shift+Enter pour nouvelle ligne.",
+            "Saisir une idée. Entrée pour enregistrer, Maj+Entrée pour une nouvelle ligne.",
         ));
         capture_label.set_mnemonic_widget(Some(&text_view));
         capture_scrolled.set_child(Some(&text_view));
@@ -501,15 +611,16 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
         placeholder_label.add_css_class("placeholder-hint");
         placeholder_label.set_halign(Align::Start);
         placeholder_label.set_valign(Align::Start);
-        placeholder_label.set_margin_top(10);
-        placeholder_label.set_margin_start(10);
+        // Aligned with the text view's inner padding (see apply_text_padding).
+        placeholder_label.set_margin_top(TEXT_PADDING_V);
+        placeholder_label.set_margin_start(TEXT_PADDING_H);
         placeholder_label.set_xalign(0.0);
         placeholder_label.set_can_target(false);
         capture_overlay.add_overlay(&placeholder_label);
 
         let capture_tags = Entry::new();
-        capture_tags.set_placeholder_text(Some("Tags capture (ex: perso, urgent)"));
-        capture_tags.set_tooltip_text(Some("Liste de tags separes par des virgules"));
+        capture_tags.set_placeholder_text(Some("Tags capture (ex\u{202f}: perso, urgent)"));
+        capture_tags.set_tooltip_text(Some("Liste de tags séparés par des virgules"));
         attach_tag_autocomplete(&capture_tags, Rc::clone(&conn));
 
         let capture_tags_label = Label::new(Some("Tags"));
@@ -518,7 +629,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
         capture_tags_label.set_mnemonic_widget(Some(&capture_tags));
 
         let shortcuts_hint = Label::new(Some(
-            "Entrée : enregistrer · Échap : effacer · Ctrl+Tab : changer d'onglet",
+            "Entrée\u{202f}: enregistrer · Échap\u{202f}: effacer · Ctrl+Tab\u{202f}: changer d'onglet",
         ));
         shortcuts_hint.set_halign(Align::Start);
         shortcuts_hint.add_css_class("shortcuts-hint");
@@ -547,11 +658,11 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
         let search_row = GtkBox::new(Orientation::Horizontal, 8);
         let search_entry = SearchEntry::new();
         search_entry.set_hexpand(true);
-        search_entry.set_placeholder_text(Some("Rechercher..."));
+        search_entry.set_placeholder_text(Some("Rechercher…"));
         search_entry.set_tooltip_text(Some("Recherche plein texte dans les notes"));
         let filter_tags_entry = Entry::new();
         filter_tags_entry.set_hexpand(true);
-        filter_tags_entry.set_placeholder_text(Some("Filtre tags (ex: projet, idee)"));
+        filter_tags_entry.set_placeholder_text(Some("Filtre tags (ex\u{202f}: projet, idée)"));
         filter_tags_entry.set_tooltip_text(Some("Affiche les notes qui contiennent tous ces tags"));
         attach_tag_autocomplete(&filter_tags_entry, Rc::clone(&conn));
         let status_label = Label::new(Some("0 note"));
@@ -581,7 +692,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
 
         let selected_tags_entry = Entry::new();
         selected_tags_entry.set_hexpand(true);
-        selected_tags_entry.set_placeholder_text(Some("ex : projet, idée"));
+        selected_tags_entry.set_placeholder_text(Some("ex\u{202f}: projet, idée"));
         attach_tag_autocomplete(&selected_tags_entry, Rc::clone(&conn));
         selected_tags_label_field.set_mnemonic_widget(Some(&selected_tags_entry));
 
@@ -594,7 +705,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
         note_actions_row.append(&cancel_note_btn);
         note_actions_row.append(&save_note_btn);
 
-        let selected_tags_label = Label::new(Some("Tags : -"));
+        let selected_tags_label = Label::new(Some("Tags\u{202f}: -"));
         selected_tags_label.set_halign(Align::Start);
         selected_tags_label.add_css_class("tag-chip");
 
@@ -608,6 +719,10 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
 
         let list_box = ListBox::new();
         list_box.set_selection_mode(gtk::SelectionMode::Single);
+        list_box.update_property(&[
+            gtk::accessible::Property::Label("Liste des notes"),
+            gtk::accessible::Property::Description("Alt+Haut / Alt+Bas pour réordonner la note sélectionnée"),
+        ]);
 
         let drop_target = gtk::DropTarget::new(String::static_type(), gtk::gdk::DragAction::MOVE);
         drop_target.connect_drop({
@@ -695,6 +810,11 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
         reader.set_editable(true);
         reader.set_cursor_visible(true);
         reader.set_wrap_mode(WrapMode::WordChar);
+        apply_text_padding(&reader);
+        if notes_monospace {
+            reader.add_css_class("monospace");
+        }
+        reader.update_property(&[gtk::accessible::Property::Label("Contenu de la note sélectionnée")]);
 
         let reader_scrolled = ScrolledWindow::new();
         reader_scrolled.set_hexpand(true);
@@ -754,7 +874,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
                             let title = Label::new(Some(&note_title(&item.preview)));
                             title.set_halign(Align::Start);
                             title.set_xalign(0.0);
-                            title.add_css_class("section-title");
+                            title.add_css_class("note-row-title");
 
                             container.append(&title);
                             row.set_child(Some(&container));
@@ -777,7 +897,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
                             list_box.select_row(Some(&row));
                         } else {
                             reader.buffer().set_text("Aucune note pour l'instant.");
-                            selected_tags_label.set_text("Tags : -");
+                            selected_tags_label.set_text("Tags\u{202f}: -");
                             selected_tags_entry.set_text("");
                         }
                     }
@@ -785,7 +905,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
                         status_label.set_text("Échec de la recherche");
                         reader
                             .buffer()
-                            .set_text(&format!("Échec de la recherche :\n{}", err));
+                            .set_text(&format!("Échec de la recherche\u{202f}:\n{}", err));
                     }
                 }
             })
@@ -833,7 +953,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
                             .show();
                         refresh_notes.as_ref()();
                     }
-                    Err(err) => show_error(&format!("Échec de l'enregistrement : {}", err)),
+                    Err(err) => show_error(&format!("Échec de l'enregistrement\u{202f}: {}", err)),
                 }
             }
         };
@@ -886,7 +1006,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
             Rc::new(move || {
                 let Some(row) = list_box.selected_row() else {
                     reader.buffer().set_text("Aucune note sélectionnée.");
-                    selected_tags_label.set_text("Tags : -");
+                    selected_tags_label.set_text("Tags\u{202f}: -");
                     selected_tags_entry.set_text("");
                     return;
                 };
@@ -894,7 +1014,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
                 let index = row.index();
                 if index < 0 {
                     reader.buffer().set_text("Aucune note sélectionnée.");
-                    selected_tags_label.set_text("Tags : -");
+                    selected_tags_label.set_text("Tags\u{202f}: -");
                     selected_tags_entry.set_text("");
                     return;
                 }
@@ -906,7 +1026,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
 
                 let Some(note_id) = note_id else {
                     reader.buffer().set_text("Aucune note sélectionnée.");
-                    selected_tags_label.set_text("Tags : -");
+                    selected_tags_label.set_text("Tags\u{202f}: -");
                     selected_tags_entry.set_text("");
                     return;
                 };
@@ -916,22 +1036,22 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
                     Ok(None) => reader.buffer().set_text("Note introuvable."),
                     Err(err) => reader
                         .buffer()
-                        .set_text(&format!("Échec du chargement de la note :\n{}", err)),
+                        .set_text(&format!("Échec du chargement de la note\u{202f}:\n{}", err)),
                 }
 
                 match db::get_note_tags(&conn.borrow(), &note_id) {
                     Ok(tags) => {
                         if tags.is_empty() {
-                            selected_tags_label.set_text("Tags : -");
+                            selected_tags_label.set_text("Tags\u{202f}: -");
                             selected_tags_entry.set_text("");
                         } else {
                             let joined = tags.join(", ");
-                            selected_tags_label.set_text(&format!("Tags : {}", joined));
+                            selected_tags_label.set_text(&format!("Tags\u{202f}: {}", joined));
                             selected_tags_entry.set_text(&joined);
                         }
                     }
                     Err(_) => {
-                        selected_tags_label.set_text("Tags : erreur de chargement");
+                        selected_tags_label.set_text("Tags\u{202f}: erreur de chargement");
                     }
                 }
             })
@@ -1056,7 +1176,7 @@ pub fn run(config: AppConfig, connection: Connection) -> Result<()> {
                         refresh_notes.as_ref()();
                     }
                     (Err(err), _) | (_, Err(err)) => {
-                        show_error(&format!("Échec de l'enregistrement : {}", err));
+                        show_error(&format!("Échec de l'enregistrement\u{202f}: {}", err));
                     }
                 }
             }

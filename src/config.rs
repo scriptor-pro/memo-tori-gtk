@@ -6,11 +6,11 @@ use serde::{Deserialize, Serialize};
 
 pub fn default_capture_hints() -> Vec<String> {
     vec![
-        "L'idee que je viens d'avoir :".to_string(),
-        "Mon idée :".to_string(),
-        "Je ne dois pas oublier :".to_string(),
-        "Pense-bete du moment :".to_string(),
-        "A creuser plus tard :".to_string(),
+        "L'idée que je viens d'avoir\u{202f}:".to_string(),
+        "Mon idée\u{202f}:".to_string(),
+        "Je ne dois pas oublier\u{202f}:".to_string(),
+        "Pense-bête du moment\u{202f}:".to_string(),
+        "À creuser plus tard\u{202f}:".to_string(),
     ]
 }
 
@@ -19,6 +19,9 @@ pub fn default_capture_hints() -> Vec<String> {
 pub struct AppConfig {
     pub quit_on_close: bool,
     pub text_scale: f32,
+    /// Show note text in a fixed-width font (Luciole Mono) instead of the
+    /// system's proportional reading font.
+    pub notes_monospace: bool,
     #[serde(default = "default_capture_hints")]
     pub capture_hints: Vec<String>,
 }
@@ -28,6 +31,7 @@ impl Default for AppConfig {
         Self {
             quit_on_close: false,
             text_scale: 1.0,
+            notes_monospace: false,
             capture_hints: default_capture_hints(),
         }
     }
